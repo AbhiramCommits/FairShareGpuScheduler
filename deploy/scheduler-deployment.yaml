@@ -67,6 +67,7 @@ spec:
         - /bin/scheduler
         - --config=/etc/kubernetes/scheduler/scheduler-config.yaml
         - --leader-elect=false
+        - --pod-max-in-unschedulable-pods-duration=30s
         - --v=2
         resources:
           requests:

@@ -36,19 +36,13 @@ import (
 )
 
 func main() {
-	// Keep the shared queue registry in sync with the Queue/QueueBinding CRDs
-	// and node GPU labels. Failure is non-fatal (the plugin falls back to the
-	// default queue), so the scheduler still starts without cluster access.
-	go func() {
-		cfg, err := ctrl.GetConfig()
-		if err != nil {
-			klog.Warningf("fairshare: no kube config, queue sync disabled: %v", err)
-			return
-		}
-		if err := plugin.StartRegistrySync(context.Background(), cfg, 5*time.Second); err != nil {
-			klog.Warningf("fairshare: registry sync disabled: %v", err)
-		}
-	}()
+	// Load the queues before scheduling starts and keep them in sync. Without a
+	// kube config the plugin falls back to the default queue.
+	if cfg, err := ctrl.GetConfig(); err != nil {
+		klog.Warningf("fairshare: no kube config, queue sync disabled: %v", err)
+	} else if err := plugin.StartRegistrySync(context.Background(), cfg, 5*time.Second); err != nil {
+		klog.Warningf("fairshare: registry sync disabled: %v", err)
+	}
 
 	command := app.NewSchedulerCommand(
 		app.WithPlugin(plugin.Name, plugin.New),

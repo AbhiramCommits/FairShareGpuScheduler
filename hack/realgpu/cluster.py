@@ -87,13 +87,8 @@ class Recorder:
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
-        dec, buf = json.JSONDecoder(), ""
-        for line in self.proc.stdout:
-            buf += line
-            if line.rstrip() != "}":  # events are pretty-printed; each ends in a bare brace
-                continue
-            ev, _ = dec.raw_decode(buf.lstrip())
-            buf = ""
+        for line in self.proc.stdout:  # one compact JSON event per line
+            ev = json.loads(line)
             self._event(ev["type"], ev["object"], time.time())
 
     def _event(self, kind, p, now):
