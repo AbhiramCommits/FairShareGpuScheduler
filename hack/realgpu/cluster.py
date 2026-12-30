@@ -13,7 +13,7 @@ CUDA_IMAGE = "nvcr.io/nvidia/k8s/cuda-sample:nbody"
 CUDA_CMD = """
 trap 'kill $P 2>/dev/null; exit 143' TERM
 nvidia-smi -L
-timeout {secs} nbody -benchmark -numbodies=200000 -numdevices={gpus} -i=100000000 & P=$!
+timeout {secs} /cuda-samples/nbody -benchmark -numbodies=200000 -numdevices={gpus} -i=100000000 & P=$!
 wait $P; r=$?; [ $r = 124 ] && exit 0; exit $r
 """
 SLEEP_CMD = "trap 'kill $P; exit 143' TERM; sleep {secs} & P=$!; wait $P"
