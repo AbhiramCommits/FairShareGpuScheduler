@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 nvidia-smi -L
+# Keep the driver loaded between jobs.
+nvidia-smi -pm 1 >/dev/null
 if ! command -v nvidia-container-runtime >/dev/null; then
   curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --dearmor --yes -o /usr/share/keyrings/nvidia-ct.gpg
   curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list |
