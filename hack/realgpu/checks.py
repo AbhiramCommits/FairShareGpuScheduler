@@ -101,10 +101,11 @@ for tenant in TENANTS:
     patch(tenant, 0, 4)
 time.sleep(6)
 for tenant in reversed(TENANTS):
-    submit(jobs("order", tenant, 24, secs=5))
-until(lambda: sum(rec.held(x) for x in TENANTS) == 4)
+    submit(jobs("order", tenant, 40, secs=5))
+# The empty pool goes to whoever is first, so measure once all three compete.
+until(lambda: all(rec.held(x) for x in TENANTS))
 start = time.time()
-time.sleep(75)
+time.sleep(60)
 end = time.time()
 used = {t: 0.0 for t in TENANTS}
 for r in rec.rows():
