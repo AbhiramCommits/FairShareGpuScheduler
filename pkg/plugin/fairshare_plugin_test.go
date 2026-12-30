@@ -24,6 +24,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/informers"
 	framework "k8s.io/kubernetes/pkg/scheduler/framework"
 
 	"github.com/abhiramkasireddi/fairshare-gpu-scheduler/pkg/fairshare"
@@ -43,16 +44,18 @@ type fakeSharedLister struct {
 	nodeLister *fakeNodeInfoLister
 }
 
-func (f *fakeSharedLister) NodeInfos() framework.NodeInfoLister      { return f.nodeLister }
+func (f *fakeSharedLister) NodeInfos() framework.NodeInfoLister       { return f.nodeLister }
 func (f *fakeSharedLister) StorageInfos() framework.StorageInfoLister { return nil }
 
 // fakeHandle embeds framework.Handle and overrides only SnapshotSharedLister.
 type fakeHandle struct {
 	framework.Handle
-	lister framework.SharedLister
+	lister    framework.SharedLister
+	informers informers.SharedInformerFactory
 }
 
-func (f *fakeHandle) SnapshotSharedLister() framework.SharedLister { return f.lister }
+func (f *fakeHandle) SnapshotSharedLister() framework.SharedLister           { return f.lister }
+func (f *fakeHandle) SharedInformerFactory() informers.SharedInformerFactory { return f.informers }
 
 func makePod(name, queue string, gpus int, priority int32, start time.Time) *v1.Pod {
 	p := int32(priority)
@@ -181,8 +184,6 @@ func TestSelectVictimsNewestFirstWithinPriority(t *testing.T) {
 }
 
 func TestPostFilterPrefersBorrowerAndNominatesNode(t *testing.T) {
-	guaranteed := 4.0
-	_ = guaranteed
 	queues := []fairshare.QueueSpec{
 		{Name: "root", Weight: 1, Guaranteed: fairshare.ResourceVec{GPUResourceName: 16}},
 		// tenant-b over its guarantee and preemptible; tenant-a exactly at guarantee.
@@ -203,13 +204,11 @@ func TestPostFilterPrefersBorrowerAndNominatesNode(t *testing.T) {
 	infoB.SetNode(nodeB)
 
 	pl := newTestPlugin(t, queues, []*framework.NodeInfo{infoA, infoB})
-	// Manually set allocations: tenant-a at guarantee (4), tenant-b over (8).
+	// tenant-a is owed its whole guarantee; tenant-b borrows beyond its own.
 	tree := pl.Registry().Tree()
-	FindQueue(tree, "tenant-a").Allocated = fairshare.ResourceVec{GPUResourceName: 4}
+	FindQueue(tree, "tenant-a").Allocated = fairshare.ResourceVec{GPUResourceName: 0}
 	FindQueue(tree, "tenant-b").Allocated = fairshare.ResourceVec{GPUResourceName: 8}
 
-	incoming := makePod("incoming", "tenant-c", 4, 100, now)
-	_ = incoming
 	res, status := pl.PostFilter(context.TODO(), nil, makePod("incoming", "tenant-a", 4, 500, now), framework.NodeToStatusMap{"node-b": framework.NewStatus(framework.Unschedulable)})
 	if status != nil && !status.IsSuccess() {
 		t.Fatalf("expected success nomination, got %v", status.Message())

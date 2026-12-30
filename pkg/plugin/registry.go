@@ -17,6 +17,7 @@ limitations under the License.
 package plugin
 
 import (
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -55,7 +56,8 @@ func NewRegistry() *Registry {
 	}
 }
 
-// SetQueues replaces the queue tree from a list of specs.
+// SetQueues replaces the queue tree from a list of specs. GPUs already charged
+// to a queue are carried over, so a periodic refresh never resets quota usage.
 func (r *Registry) SetQueues(specs []fairshare.QueueSpec) error {
 	tree, err := fairshare.BuildTree(specs)
 	if err != nil {
@@ -63,9 +65,94 @@ func (r *Registry) SetQueues(specs []fairshare.QueueSpec) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	forEachQueue(r.tree, func(old *fairshare.QueueNode) {
+		if q := FindQueue(tree, old.Name); q != nil {
+			for res, v := range old.Allocated {
+				q.Allocated[res] = v
+			}
+		}
+	})
 	r.specs = specs
 	r.tree = tree
 	return nil
+}
+
+// SetUsage replaces the GPUs charged to every queue.
+func (r *Registry) SetUsage(usage map[string]float64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	forEachQueue(r.tree, func(q *fairshare.QueueNode) {
+		q.Allocated = fairshare.ResourceVec{GPUResourceName: usage[q.Name]}
+	})
+}
+
+// charge adds gpus (which may be negative) to a queue, never going below zero.
+func (r *Registry) charge(queue string, gpus int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q := FindQueue(r.tree, queue)
+	if q == nil {
+		return
+	}
+	if q.Allocated == nil {
+		q.Allocated = fairshare.ResourceVec{}
+	}
+	q.Allocated[GPUResourceName] = max(0, q.Allocated[GPUResourceName]+float64(gpus))
+}
+
+// Admit reports whether a queue may take gpus more GPUs under its guarantee
+// and borrow limit.
+func (r *Registry) Admit(queue string, gpus int) (ok bool, reason string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	q := FindQueue(r.tree, queue)
+	if q == nil {
+		return false, "queue \"" + queue + "\" not found"
+	}
+	ok, _, reason = fairshare.CanAdmit(q, fairshare.ResourceVec{GPUResourceName: float64(gpus)})
+	return ok, reason
+}
+
+// WithinGuarantee reports whether gpus more GPUs still fit a queue's guarantee.
+func (r *Registry) WithinGuarantee(queue string, gpus int) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	q := FindQueue(r.tree, queue)
+	return q != nil && q.Allocated[GPUResourceName]+float64(gpus) <= q.Guaranteed[GPUResourceName]
+}
+
+// Share returns a queue's weighted dominant share for a given GPU usage. Pods
+// whose queue is unknown sort last.
+func (r *Registry) Share(queue string, gpus float64) float64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	q := FindQueue(r.tree, queue)
+	if q == nil {
+		return math.Inf(1)
+	}
+	probe := *q
+	probe.Allocated = fairshare.ResourceVec{GPUResourceName: gpus}
+	return fairshare.WeightNormalizedDominantShare(&probe, r.capacity)
+}
+
+// Allocated returns the GPUs currently charged to a queue.
+func (r *Registry) Allocated(queue string) float64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if q := FindQueue(r.tree, queue); q != nil {
+		return q.Allocated[GPUResourceName]
+	}
+	return 0
+}
+
+func forEachQueue(n *fairshare.QueueNode, fn func(*fairshare.QueueNode)) {
+	if n == nil {
+		return
+	}
+	fn(n)
+	for _, c := range n.Children {
+		forEachQueue(c, fn)
+	}
 }
 
 // SetBindings replaces the queue bindings.

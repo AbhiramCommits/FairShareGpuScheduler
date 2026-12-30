@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: nvidia-device-plugin, namespace: kube-system}
+spec:
+  selector: {matchLabels: {name: nvidia-device-plugin}}
+  template:
+    metadata: {labels: {name: nvidia-device-plugin}}
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: plugin
+        image: nvcr.io/nvidia/k8s-device-plugin:v0.17.4
+        env:
+        - {name: CONFIG_FILE, value: /config/config.yaml}
+        - {name: NVIDIA_VISIBLE_DEVICES, value: all}
+        - {name: NVIDIA_DRIVER_CAPABILITIES, value: utility}
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        volumeMounts:
+        - {name: plugins, mountPath: /var/lib/kubelet/device-plugins}
+        - {name: config, mountPath: /config}
+      volumes:
+      - {name: plugins, hostPath: {path: /var/lib/kubelet/device-plugins}}
+      - {name: config, configMap: {name: nvidia-plugin}}

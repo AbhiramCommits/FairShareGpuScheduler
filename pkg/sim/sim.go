@@ -42,6 +42,9 @@ type Options struct {
 	Mode                Mode
 	StarvationThreshold float64
 	MaxEvents           int
+	// GuaranteeReclaim models the controller's rule: a waiting job evicts
+	// borrowers at once, but only while it fits its own tenant's guarantee.
+	GuaranteeReclaim bool
 }
 
 type node struct {
@@ -481,7 +484,84 @@ func scheduleFairShare(pendings *[]pending, runnings *[]running, nodes []*node, 
 		}
 	}
 
+	if opts.GuaranteeReclaim {
+		reclaimOwed(pendings, runnings, nodes, now, trace, tenantAlloc, waits, reclaims)
+		return
+	}
 	preemptLoop(pendings, runnings, nodes, now, trace, tenantAlloc, opts, waits, preemptions, reclaims)
+}
+
+// reclaimOwed starts every waiting job that fits its tenant's guarantee, oldest
+// first, evicting the newest borrowed jobs where the free GPUs do not suffice.
+func reclaimOwed(pendings *[]pending, runnings *[]running, nodes []*node, now float64, trace Trace, tenantAlloc map[string]float64, waits map[string][]float64, reclaims *int) {
+	for {
+		best := -1
+		for i, p := range *pendings {
+			t := tenantOf(trace, p.job.Tenant)
+			if t == nil || tenantAlloc[t.Name]+float64(p.job.GPUs) > t.Guaranteed {
+				continue
+			}
+			if best < 0 || p.arrival < (*pendings)[best].arrival {
+				best = i
+			}
+		}
+		if best < 0 {
+			return
+		}
+		p := (*pendings)[best]
+		order := append([]running(nil), *runnings...)
+		sort.SliceStable(order, func(i, j int) bool { return order[i].start > order[j].start })
+		evict := map[string]bool{}
+		held := map[string]float64{}
+		for t, g := range tenantAlloc {
+			held[t] = g
+		}
+		var target *node
+		for _, n := range nodes {
+			free := n.free()
+			var picked []running
+			for _, r := range order {
+				if free >= p.job.GPUs {
+					break
+				}
+				t := tenantOf(trace, r.job.Tenant)
+				g := float64(r.job.GPUs)
+				if r.node != n || t == nil || !t.Preemptible || t.Name == p.job.Tenant || held[t.Name]-g < t.Guaranteed {
+					continue
+				}
+				held[t.Name] -= g
+				free += r.job.GPUs
+				picked = append(picked, r)
+			}
+			if free >= p.job.GPUs {
+				target = n
+				for _, r := range picked {
+					evict[r.job.ID] = true
+				}
+				break
+			}
+			for _, r := range picked {
+				held[r.job.Tenant] += float64(r.job.GPUs)
+			}
+		}
+		if target == nil {
+			return
+		}
+		*pendings = append((*pendings)[:best], (*pendings)[best+1:]...)
+		kept := make([]running, 0, len(*runnings))
+		for _, r := range *runnings {
+			if !evict[r.job.ID] {
+				kept = append(kept, r)
+				continue
+			}
+			r.node.allocated -= r.job.GPUs
+			tenantAlloc[r.job.Tenant] -= float64(r.job.GPUs)
+			*pendings = append(*pendings, pending{job: r.job, arrival: now})
+			*reclaims++
+		}
+		*runnings = kept
+		startJob(p, target, now, runnings, tenantAlloc, waits)
+	}
 }
 
 func preemptLoop(pendings *[]pending, runnings *[]running, nodes []*node, now float64, trace Trace, tenantAlloc map[string]float64, opts Options, waits map[string][]float64, preemptions, reclaims *int) {
