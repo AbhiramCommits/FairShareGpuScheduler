@@ -1,0 +1,133 @@
+{
+  "generatedBy": "cmd/bench",
+  "traceFile": "testdata/trace-4gpu.json",
+  "seed": 4,
+  "results": [
+    {
+      "scheduler": "fifo",
+      "jobsTotal": 82,
+      "jobsCompleted": 67,
+      "gpuAllocationRatioMean": 0.9955744822979292,
+      "gpuAllocationRatioPeak": 1,
+      "waitP50Seconds": 106.05,
+      "waitP95Seconds": 203.35999999999996,
+      "perTenantWait": {
+        "tenant-a": {
+          "p50Seconds": 124.39999999999998,
+          "p95Seconds": 182.17,
+          "maxSeconds": 221.8,
+          "jobs": 23
+        },
+        "tenant-b": {
+          "p50Seconds": 103.30000000000001,
+          "p95Seconds": 198.75999999999996,
+          "maxSeconds": 207.5,
+          "jobs": 20
+        },
+        "tenant-c": {
+          "p50Seconds": 97.9,
+          "p95Seconds": 203.49999999999997,
+          "maxSeconds": 213.29999999999998,
+          "jobs": 27
+        }
+      },
+      "makespanSeconds": 636,
+      "fairnessDeviation": 0.21542397047722894,
+      "fairnessDeviationPeak": 0.75,
+      "jainIndex": 0.9607677324565129,
+      "tenantShare": {
+        "tenant-a": 0.28457602952277106,
+        "tenant-b": 0.2868405602616791,
+        "tenant-c": 0.4285834102155498
+      },
+      "preemptions": 0,
+      "reclaims": 0,
+      "starvationMaxWaitSeconds": 550.8,
+      "lowestPriorityTenant": "tenant-a"
+    },
+    {
+      "scheduler": "default-binpack",
+      "jobsTotal": 82,
+      "jobsCompleted": 57,
+      "gpuAllocationRatioMean": 0.9956162324649298,
+      "gpuAllocationRatioPeak": 1,
+      "waitP50Seconds": 237.85,
+      "waitP95Seconds": 399.08499999999987,
+      "perTenantWait": {
+        "tenant-a": {
+          "p50Seconds": 267.20000000000005,
+          "p95Seconds": 446.31,
+          "maxSeconds": 459.40000000000003,
+          "jobs": 18
+        },
+        "tenant-b": {
+          "p50Seconds": 257.5,
+          "p95Seconds": 264.325,
+          "maxSeconds": 265.2,
+          "jobs": 8
+        },
+        "tenant-c": {
+          "p50Seconds": 129.45,
+          "p95Seconds": 341.45,
+          "maxSeconds": 397.4,
+          "jobs": 34
+        }
+      },
+      "makespanSeconds": 648,
+      "fairnessDeviation": 0.3781712584392165,
+      "fairnessDeviationPeak": 0.75,
+      "jainIndex": 0.702976411375044,
+      "tenantShare": {
+        "tenant-a": 0.258187612697614,
+        "tenant-b": 0.11364112886316938,
+        "tenant-c": 0.6281712584392165
+      },
+      "preemptions": 0,
+      "reclaims": 0,
+      "starvationMaxWaitSeconds": 459.40000000000003,
+      "lowestPriorityTenant": "tenant-a"
+    },
+    {
+      "scheduler": "fairshare",
+      "jobsTotal": 82,
+      "jobsCompleted": 59,
+      "gpuAllocationRatioMean": 0.9956162324649298,
+      "gpuAllocationRatioPeak": 1,
+      "waitP50Seconds": 37.900000000000006,
+      "waitP95Seconds": 443.85,
+      "perTenantWait": {
+        "tenant-a": {
+          "p50Seconds": 22.450000000000006,
+          "p95Seconds": 247.38499999999985,
+          "maxSeconds": 336.70000000000005,
+          "jobs": 30
+        },
+        "tenant-b": {
+          "p50Seconds": 25.80000000000001,
+          "p95Seconds": 80.06,
+          "maxSeconds": 123.80000000000001,
+          "jobs": 19
+        },
+        "tenant-c": {
+          "p50Seconds": 167.8,
+          "p95Seconds": 517.9799999999999,
+          "maxSeconds": 551,
+          "jobs": 25
+        }
+      },
+      "makespanSeconds": 641.8,
+      "fairnessDeviation": 0.05817293579905236,
+      "fairnessDeviationPeak": 0.75,
+      "jainIndex": 0.9326527575339671,
+      "tenantShare": {
+        "tenant-a": 0.45343229756363485,
+        "tenant-b": 0.23839476663731285,
+        "tenant-c": 0.30817293579905236
+      },
+      "preemptions": 0,
+      "reclaims": 11,
+      "starvationMaxWaitSeconds": 336.70000000000005,
+      "lowestPriorityTenant": "tenant-a"
+    }
+  ]
+}

@@ -1,165 +1,108 @@
 # FairShareGpuScheduler
 
-FairShareGpuScheduler multiplexes a shared GPU pool across tenants in a single
-Kubernetes cluster. It is a real out-of-tree `kube-scheduler` plugin plus a
-controller-runtime quota controller. Every tenant gets a **guaranteed** floor of
-GPUs, **weighted fair sharing** above that floor (weighted DRF), **elastic
-borrowing** of idle capacity with **reclaim** when the owner needs it back,
-**priority preemption** that never touches guaranteed capacity, and
-**topology-aware placement** (same-node packing, NVLink group, NUMA node). A
-FinOps layer converts per-tenant GPU-seconds into GPU-hours and dollars and
-exports it to Prometheus for chargeback.
+I built a Kubernetes scheduler plugin and a quota controller that let several teams share one pool of GPUs.
+Each team gets a guaranteed number of GPUs, can borrow idle ones, and gives them back when the owner needs them.
+Waiting jobs start in order of weighted share, and a cost layer turns GPU time into dollars per team.
 
-## Architecture
-
-```
-                       ┌───────────────────────────────────────────────┐
-   kubectl / users ──▶ │ Kubernetes API: Queue, QueueBinding, Pods      │
-                       └───────────────┬───────────────────────────────┘
-                                       │ watch
-             ┌─────────────────────────┴──────────────────────────┐
-             ▼                                                     ▼
- ┌───────────────────────────────┐                   ┌───────────────────────────────┐
- │ Scheduler plugin              │                   │ Quota controller              │
- │ cmd/scheduler (2nd scheduler) │                   │ cmd/controller                │
- │                               │                   │                               │
- │ PreFilter  → resolve queue +  │                   │ reconcile Queue status        │
- │              CanAdmit         │                   │ lend idle guaranteed GPUs     │
- │ Filter     → free GPU check   │                   │ reclaim via Eviction API      │
- │ Score      → topology.Score   │                   │ expose FinOps metrics :9090   │
- │ PostFilter → victim selection │                   └──────────────┬────────────────┘
- │ Reserve    → allocate (mutex) │                                  │
- └───────────────┬───────────────┘                                  │
-                 │ same pure core                                   │
-                 ▼                                                  ▼
-        ┌───────────────────────────────┐                ┌───────────────────────────┐
-        │ pkg/fairshare                 │                │ pkg/finops                │
-        │ BuildTree / CanAdmit /        │                │ Prometheus metrics        │
-        │ RankQueues (weighted DRF) /   │                └───────────────────────────┘
-        │ StarvationGuard               │
-        ├───────────────────────────────┤
-        │ pkg/topology ScoreNode        │◀── also used by pkg/sim (benchmark)
-        ├───────────────────────────────┤
-        │ pkg/sim deterministic engine  │──▶ results/benchmark.{json,md}
-        └───────────────────────────────┘
-```
-
-Data flow for a pod:
-
-```
-Pod (schedulerName=fairshare-scheduler)
-  └─ label fairshare.io/queue=tenant-a  ──or──▶ QueueBinding (namespace / selectors)
-        └─ Queue node in the hierarchy ──▶ CanAdmit(guaranteed → borrow) ──▶ Filter/Score/Reserve
-```
-
-### CRDs
-
-- `Queue` (cluster-scoped): `spec.parent`, `spec.weight`, `spec.guaranteed`,
-  `spec.borrowLimit`, `spec.priorityClass`, `spec.reclaimable`,
-  `spec.preemptible`; status: `allocated`, `borrowed`, `lent`, `pendingPods`,
-  `shareRatio`, `lastReclaimTime`.
-- `QueueBinding` (namespaced): maps a namespace and/or pod label selector to a
-  `Queue`.
-
-A pod resolves to a queue by, in order: the `fairshare.io/queue` pod label, then
-a `QueueBinding` whose namespace/pod selectors match.
-
-## Running it
-
-```bash
-# 1. Local cluster with fake GPUs (1 control-plane + 3 workers)
-make kind-up                 # creates the cluster and runs hack/fake-gpus.sh
-
-# 2. Build and load the scheduler + controller image
-docker build -t fairshare-gpu-scheduler:latest .
-kind load docker-image fairshare-gpu-scheduler:latest --name fairshare-cluster
-
-# 3. Apply CRDs, RBAC, queues and demo workload
-kubectl apply -f config/crd/ -f config/rbac/role.yaml
-kubectl apply -f config/samples/namespaces.yaml -f config/samples/queues.yaml
-kubectl apply -f config/samples/burst.yaml
-kubectl apply -f deploy/scheduler-deployment.yaml -f deploy/controller-deployment.yaml
-
-# 4. Benchmark (deterministic, no GPUs required)
-make bench                   # writes results/benchmark.json, .md and summary.txt
-
-# 5. Full end-to-end validation (creates and tears down its own kind cluster)
-hack/e2e.sh
-```
-
-Metrics are served by the controller on `:9090/metrics`:
-
-```bash
-kubectl -n kube-system port-forward svc/fairshare-controller 9090:9090
-curl localhost:9090/metrics
-```
-
-The Grafana chargeback dashboard is `dashboards/chargeback.json` (per-tenant
-GPU-hours, guaranteed vs borrowed cost split, cluster allocation ratio, queue
-wait-time p50/p95, fairness deviation, preemptions/reclaims, pending pods).
+Hardware: quota checks on 4x RTX 4090, one trace replay on 2x RTX 3060 (each shared in two), the rest on fake GPUs or in a simulator.
 
 ## Results
 
-All figures below are copied from `results/benchmark.json`, produced by
-`make bench` over the deterministic trace `testdata/trace.json` (seed
-`20240117`): **850 jobs**, 4 tenants with entitlement weights **4:2:1:1**, three
-priority classes, job sizes 1/2/4/8 GPUs, bursty arrivals, a **32-GPU pool
-across 4 nodes**, and a fixed **24-hour** scheduling window.
+### Quota checks on 4x RTX 4090
 
-| Metric | FIFO | default-binpack | fairshare | fairshare vs FIFO | fairshare vs binpack |
-|---|---:|---:|---:|---:|---:|
-| GPU allocation ratio (mean) | 0.999 | 0.999 | 0.989 | -1.0% | -1.0% |
-| GPU allocation ratio (peak) | 1.000 | 1.000 | 1.000 | +0.0% | +0.0% |
-| Queue wait p50 (s) | 14525.9 | 42445.1 | 1428.3 | **-90.2%** | **-96.6%** |
-| Queue wait p95 (s) | 62197.0 | 76753.5 | 21735.2 | **-65.1%** | **-71.7%** |
-| Makespan (s) | 88493.5 | 89451.1 | 89042.5 | +0.6% | -0.5% |
-| Fairness deviation (max abs share - entitlement) | 0.5109 | 0.8750 | 0.1460 | **-71.4%** | **-83.3%** |
-| Jain fairness index | 0.5524 | 0.2500 | 0.9062 | **+64.0%** | **+262.5%** |
-| Preemptions | 0 | 0 | 17 | n/a | n/a |
-| Reclaims | 0 | 0 | 1 | n/a | n/a |
-| Starvation max wait, lowest-priority tenant (s) | 61636.4 | 85909.9 | 18222.1 | **-70.4%** | **-78.8%** |
-| Jobs completed within 24 h | 331 | 123 | 456 | **+37.8%** | **+270.7%** |
+One k3s node, NVIDIA device plugin, CUDA n-body jobs, three tenants with weights 2:1:1 and guarantees of 2, 1 and 1 GPUs. All 10 checks passed.
 
-Tenant GPU-second share vs weighted entitlement (fairshare converges toward the
-4:2:1:1 target; FIFO lets the greedy high-demand tenant dominate):
+| Check | Result |
+|---|---|
+| Borrow limit on an idle pool | held 2 of 2 allowed, never more |
+| Each pod sees only its own GPU | yes |
+| tenant-a borrows idle GPUs | 4 GPUs held after 0.2 s |
+| tenant-c gets its guaranteed GPU back from a full pool | 4.2 s |
+| tenant-b gets its guaranteed GPU back | 4.8 s |
+| Evictions once every guarantee is met | 0 |
+| Start order of waiting jobs (target 0.50 / 0.25 / 0.25) | 0.488 / 0.258 / 0.254 |
+| Failed jobs | 0 |
 
-| Tenant | entitled | FIFO | default-binpack | fairshare |
-|---|---:|---:|---:|---:|
-| tenant-a | 50.0% | 17.0% | 0.0% | 36.3% |
-| tenant-b | 25.0% | 11.1% | 0.0% | 22.5% |
-| tenant-c | 12.5% | 8.2% | 0.0% | 14.1% |
-| tenant-d | 12.5% | 63.6% | 100.0% | 27.1% |
+### Trace replay: live cluster against the simulator
 
-Reproduce with `make bench`; the harness is deterministic (a test asserts two
-runs with the same seed produce byte-identical JSON).
+The same 10-minute trace (82 jobs, 4 GPU slots, more work than fits) each time. Waits count only jobs that started.
 
-### Test coverage and end-to-end validation
+| Run | GPUs allocated | Median wait | p95 wait | Fairness deviation | Reclaims | Jobs done |
+|---|---:|---:|---:|---:|---:|---:|
+| Fair share, 2x RTX 3060 shared in two (1 run) | 0.989 | 114 s | 407 s | 0.086 | 6 | 54 |
+| Fair share, kind with fake GPUs (4 runs) | 0.945-0.990 | 41-116 s | 422-468 s | 0.061-0.125 | 6-9 | 54-58 |
+| Fair share, simulator | 0.996 | 38 s | 444 s | 0.058 | 11 | 59 |
+| Default scheduler, kind with fake GPUs (4 runs) | 0.962-0.981 | 20-31 s | 390-543 s | 0.167-0.289 | 0 | 55-61 |
+| Default scheduler, simulator | 0.996 | 238 s | 399 s | 0.378 | 0 | 57 |
 
-- `go test ./... -race -coverprofile=coverage.out`: total statement coverage
-  **65.1%** (packages: `pkg/sim` 92.8%, `pkg/controller` 87.1%,
-  `pkg/topology` 87.5%, `pkg/fairshare` 84.1%, `pkg/plugin` 62.1%).
-- `hack/e2e.sh` exits `0`; **all 4 assertion groups passed** on a real kind
-  cluster (1 control-plane + 3 workers, 24 fake GPUs):
-  - (a) every tenant stayed within `guaranteed + borrowLimit`
-    (`tenant-a=12`, `tenant-b=10`, `tenant-c=2`, `tenant-d=0`).
-  - (b) high-priority `tenant-d` was scheduled (4 GPUs) by preempting/reclaiming
-    a borrower: `tenant-b` fell from `10` to `6` GPUs.
-  - (c) after the burst drained, `tenant-b` was restored to `10` GPUs.
-  - (d) `fairshare_queue_cost_usd_total` was non-zero for every tenant
-    (`tenant-a=0.25`, `tenant-b=0.375`, `tenant-c=0.0278`, `tenant-d=0.0556`).
+Fairness deviation is the largest gap between a tenant's share of GPU time and its entitlement, so lower is better. On the RTX 3060s, mean GPU utilisation was 97.9%.
+
+- My scheduler shares GPUs more fairly than the default one on a live cluster, but its median wait is longer.
+- The simulator is close for my scheduler's fairness and p95 wait. It is wrong about the default scheduler: it makes the median wait about ten times too long.
+
+### Large simulated benchmark
+
+850 jobs, 4 tenants (4:2:1:1), 32 GPUs on 4 nodes, 24 hours, from `results/benchmark.json`.
+
+| Metric | FIFO | default-binpack | fairshare |
+|---|---:|---:|---:|
+| GPU allocation ratio | 0.999 | 0.999 | 0.989 |
+| Median wait (s) | 14526 | 42445 | 1428 |
+| p95 wait (s) | 62197 | 76754 | 21735 |
+| Fairness deviation | 0.511 | 0.875 | 0.146 |
+| Jobs done in 24 h | 331 | 123 | 456 |
+
+`default-binpack` is my model of the default scheduler. The replay above shows that model is too pessimistic, so I would not read this table as a gain over the Kubernetes default.
+
+## Validated and not validated
+
+| Part | Status |
+|---|---|
+| Borrow limit, reclaim, start order | 4x RTX 4090, and fake GPUs in CI |
+| Trace replay with CUDA jobs | 2 shared RTX 3060s, my scheduler only, one run |
+| Trace replay on 4 whole GPUs | not done: the node rejected jobs part-way (see Limitations) |
+| Default scheduler comparison | fake GPUs only |
+| Multi-node packing, NVLink and NUMA placement | fake GPUs and simulator only |
+| Cost metrics | non-zero in the kind end-to-end test, not checked against a bill |
+
+## How it works
+
+- **Scheduler plugin** (`cmd/scheduler`, `pkg/plugin`): orders waiting pods by weighted share, checks the borrow limit, places pods and reserves GPUs.
+- **Quota controller** (`cmd/controller`, `pkg/controller`): when a tenant is waiting for GPUs it is guaranteed, it evicts borrowers through the Eviction API. It also serves Prometheus metrics on `:9090`.
+- **Simulator** (`pkg/sim`): runs traces with the same fair-share and topology code.
+
+Tenants are `Queue` objects (weight, guarantee, borrow limit). A pod joins one through the `fairshare.io/queue` label or a `QueueBinding`.
+
+## How to run
+
+```bash
+go test ./... -race      # unit tests
+make bench               # large simulated benchmark
+hack/e2e.sh              # end-to-end test on its own kind cluster
+
+# On an Ubuntu VM with NVIDIA drivers, as root (this installs k3s)
+docker build -t fairshare-gpu-scheduler:latest . && docker save fairshare-gpu-scheduler:latest -o image.tar
+IMAGE_TAR=$PWD/image.tar bash hack/realgpu/setup-vm.sh
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+python3 hack/realgpu/checks.py --out checks.json
+python3 hack/realgpu/replay.py --trace testdata/trace-4gpu.json --scheduler fairshare --out replay.json
+```
+
+`SLICES=2` shares each GPU in two. The Grafana dashboard is `dashboards/chargeback.json`.
 
 ## Limitations
 
-- **Fake GPUs on kind.** Capacity is injected as an extended resource
-  (`nvidia.com/gpu`) on node status plus topology labels; there is no real
-  device plugin or GPU isolation.
-- **Single cluster.** Quota, lending and reclaim operate within one cluster;
-  there is no federation or multi-cluster admission.
-- **Simulated trace benchmark.** The benchmark numbers come from the discrete
-  event simulator in `pkg/sim`, which reuses the same `pkg/fairshare` and
-  `pkg/topology` code as the plugin but does not model every kube-scheduler
-  detail. The kind e2e validates the real scheduling path separately.
+- NVIDIA's device plugin (v0.17.4) needed two changes on the rented VMs. Its health checks held each pod start back by up to 10 s, so they are off and a failing GPU stays in service. It also lost its GPUs after a host `systemctl daemon-reload`, which is probably what stopped my 4-GPU replay, so it now runs privileged. I reproduced that failure and tested the fix on the 2x RTX 3060 machine.
+- One cluster only, and the GPU runs used a single node.
+- Reclaiming a GPU kills the borrower's job. There is no checkpointing.
+- Replays vary from run to run, and I have one run on physical GPUs.
+
+## What I learned
+
+- TODO
+- TODO
+- TODO
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT, see [LICENSE](./LICENSE).
