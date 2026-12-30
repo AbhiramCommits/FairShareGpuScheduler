@@ -22,6 +22,7 @@ import (
 	"flag"
 	"net/http"
 	"os"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -50,6 +51,9 @@ func main() {
 	var gpuHourlyRate float64
 	flag.StringVar(&metricsAddr, "metrics-addr", ":9090", "The address the FinOps metrics endpoint binds to.")
 	flag.Float64Var(&gpuHourlyRate, "gpu-hourly-rate", 2.50, "USD cost per GPU-hour for chargeback.")
+	var reclaimGrace, reconcilePeriod time.Duration
+	flag.DurationVar(&reclaimGrace, "reclaim-grace", 10*time.Second, "Time a reclaimed pod gets to stop. Its GPUs are reused only after it has stopped.")
+	flag.DurationVar(&reconcilePeriod, "reconcile-period", 5*time.Second, "How often each queue is checked for GPUs it is owed.")
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -76,9 +80,11 @@ func main() {
 	}
 
 	if err := (&controller.QueueReconciler{
-		Client:        mgr.GetClient(),
-		Scheme:        mgr.GetScheme(),
-		GpuHourlyRate: gpuHourlyRate,
+		Client:          mgr.GetClient(),
+		Scheme:          mgr.GetScheme(),
+		GpuHourlyRate:   gpuHourlyRate,
+		ReclaimGrace:    reclaimGrace,
+		ReconcilePeriod: reconcilePeriod,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Queue")
 		os.Exit(1)

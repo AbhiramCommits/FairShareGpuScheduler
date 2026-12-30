@@ -13,9 +13,17 @@ data:
   scheduler-config.yaml: |
     apiVersion: kubescheduler.config.k8s.io/v1
     kind: KubeSchedulerConfiguration
+    # A freed GPU is offered to waiting pods in fair-share order, so keep retries short.
+    podInitialBackoffSeconds: 1
+    podMaxBackoffSeconds: 1
     profiles:
     - schedulerName: fairshare-scheduler
       plugins:
+        queueSort:
+          enabled:
+          - name: FairShareGPU
+          disabled:
+          - name: PrioritySort
         preFilter:
           enabled:
           - name: FairShareGPU
@@ -28,6 +36,9 @@ data:
         postFilter:
           enabled:
           - name: FairShareGPU
+          # The built-in preemption ignores guarantees; the controller reclaims instead.
+          disabled:
+          - name: DefaultPreemption
         reserve:
           enabled:
           - name: FairShareGPU
@@ -56,6 +67,7 @@ spec:
         - /bin/scheduler
         - --config=/etc/kubernetes/scheduler/scheduler-config.yaml
         - --leader-elect=false
+        - --pod-max-in-unschedulable-pods-duration=30s
         - --v=2
         resources:
           requests:

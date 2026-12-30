@@ -1,0 +1,50 @@
+# Three tenants on a 4-GPU pool, weighted 2:1:1.
+apiVersion: fairshare.io/v1alpha1
+kind: Queue
+metadata: {name: root}
+spec:
+  weight: 1
+  guaranteed: {nvidia.com/gpu: "4"}
+  borrowLimit: {nvidia.com/gpu: "0"}
+  reclaimable: false
+  preemptible: false
+---
+apiVersion: fairshare.io/v1alpha1
+kind: Queue
+metadata: {name: tenant-a}
+spec:
+  parent: root
+  weight: 2
+  guaranteed: {nvidia.com/gpu: "2"}
+  borrowLimit: {nvidia.com/gpu: "2"}
+  reclaimable: true
+  preemptible: true
+---
+apiVersion: fairshare.io/v1alpha1
+kind: Queue
+metadata: {name: tenant-b}
+spec:
+  parent: root
+  weight: 1
+  guaranteed: {nvidia.com/gpu: "1"}
+  borrowLimit: {nvidia.com/gpu: "1"}
+  reclaimable: true
+  preemptible: true
+---
+apiVersion: fairshare.io/v1alpha1
+kind: Queue
+metadata: {name: tenant-c}
+spec:
+  parent: root
+  weight: 1
+  guaranteed: {nvidia.com/gpu: "1"}
+  borrowLimit: {nvidia.com/gpu: "3"}
+  reclaimable: true
+  preemptible: true
+---
+# Only the default-scheduler comparison uses this: tenant-c outranks the others.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: replay-high}
+value: 1000
+preemptionPolicy: Never

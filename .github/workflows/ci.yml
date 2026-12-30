@@ -82,3 +82,35 @@ jobs:
         kind version
     - name: Run end-to-end validation
       run: bash hack/e2e.sh
+
+  cluster:
+    name: Quota, reclaim and ordering
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Create a one-node cluster with 4 fake GPUs
+      run: |
+        curl -fsSLo kind "https://kind.sigs.k8s.io/dl/${{ env.KIND_VERSION }}/kind-linux-amd64"
+        sudo install kind /usr/local/bin/kind
+        docker build -q -t fairshare-gpu-scheduler:latest . &
+        kind create cluster --name four
+        wait
+        kind load docker-image fairshare-gpu-scheduler:latest --name four
+        kubectl patch node four-control-plane --subresource=status --type=json -p '[
+          {"op": "add", "path": "/status/allocatable/nvidia.com~1gpu", "value": "4"},
+          {"op": "add", "path": "/status/capacity/nvidia.com~1gpu", "value": "4"}]'
+        bash hack/realgpu/deploy.sh
+    - name: Run
+      run: |
+        mkdir out
+        python3 hack/realgpu/checks.py --fake --out out/checks.json
+    - name: Logs
+      if: always()
+      run: |
+        kubectl -n kube-system logs deploy/fairshare-controller --tail=40
+        kubectl -n kube-system logs deploy/fairshare-scheduler --tail=40
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: cluster-checks
+        path: out/

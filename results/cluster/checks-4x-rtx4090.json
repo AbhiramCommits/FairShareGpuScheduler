@@ -1,0 +1,83 @@
+{
+  "fake_gpus": false,
+  "shared_gpus": false,
+  "checks": [
+    {
+      "check": "node offers 4 GPUs",
+      "ok": true,
+      "gpus": 4
+    },
+    {
+      "check": "borrow limit holds on an idle pool",
+      "ok": true,
+      "held": [
+        2,
+        2
+      ],
+      "cap": 2
+    },
+    {
+      "check": "each pod sees only its own GPU",
+      "ok": true,
+      "gpus_seen": [
+        1,
+        1
+      ],
+      "distinct": 2
+    },
+    {
+      "check": "tenant-a borrows the idle GPUs",
+      "ok": true,
+      "held": 4,
+      "seconds": 0.2
+    },
+    {
+      "check": "tenant-c gets its guarantee back from a full pool",
+      "ok": true,
+      "seconds": 4.2,
+      "tenant_a": 3
+    },
+    {
+      "check": "tenant-b gets its guarantee back too",
+      "ok": true,
+      "seconds": 4.8
+    },
+    {
+      "check": "no eviction once every guarantee is met",
+      "ok": true,
+      "held": {
+        "tenant-a": [
+          2,
+          2
+        ],
+        "tenant-b": [
+          1,
+          1
+        ],
+        "tenant-c": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "check": "the freed GPU is lent out again",
+      "ok": true,
+      "seconds": 0.0
+    },
+    {
+      "check": "waiting jobs are started 2:1:1 by weight",
+      "ok": true,
+      "share": {
+        "tenant-a": 0.488,
+        "tenant-b": 0.258,
+        "tenant-c": 0.254
+      }
+    },
+    {
+      "check": "no job failed",
+      "ok": true,
+      "failed": 0
+    }
+  ]
+}

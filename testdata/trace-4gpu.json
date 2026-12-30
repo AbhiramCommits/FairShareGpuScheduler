@@ -1,0 +1,697 @@
+{
+ "seed": 4,
+ "durationHours": 0.16666666666666666,
+ "pool": {
+  "totalGPUs": 4,
+  "nodes": 1,
+  "gpusPerNode": 4,
+  "nvlinkGroups": 1
+ },
+ "tenants": [
+  {
+   "name": "tenant-a",
+   "weight": 2,
+   "guaranteed": 2,
+   "borrowLimit": 2,
+   "priorityClass": 0,
+   "preemptible": true,
+   "reclaimable": true
+  },
+  {
+   "name": "tenant-b",
+   "weight": 1,
+   "guaranteed": 1,
+   "borrowLimit": 1,
+   "priorityClass": 0,
+   "preemptible": true,
+   "reclaimable": true
+  },
+  {
+   "name": "tenant-c",
+   "weight": 1,
+   "guaranteed": 1,
+   "borrowLimit": 3,
+   "priorityClass": 1000,
+   "preemptible": true,
+   "reclaimable": true
+  }
+ ],
+ "jobs": [
+  {
+   "id": "job-000",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 1.2,
+   "duration": 37,
+   "priority": 1000
+  },
+  {
+   "id": "job-001",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 4.0,
+   "duration": 49,
+   "priority": 1000
+  },
+  {
+   "id": "job-002",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 4.9,
+   "duration": 34,
+   "priority": 1000
+  },
+  {
+   "id": "job-003",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 5.2,
+   "duration": 39,
+   "priority": 1000
+  },
+  {
+   "id": "job-004",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 5.4,
+   "duration": 49,
+   "priority": 1000
+  },
+  {
+   "id": "job-005",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 8.7,
+   "duration": 41,
+   "priority": 1000
+  },
+  {
+   "id": "job-006",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 10.7,
+   "duration": 35,
+   "priority": 1000
+  },
+  {
+   "id": "job-007",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 11.0,
+   "duration": 33,
+   "priority": 1000
+  },
+  {
+   "id": "job-008",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 11.9,
+   "duration": 30,
+   "priority": 1000
+  },
+  {
+   "id": "job-009",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 13.3,
+   "duration": 37,
+   "priority": 1000
+  },
+  {
+   "id": "job-010",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 15.7,
+   "duration": 50,
+   "priority": 1000
+  },
+  {
+   "id": "job-011",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 16.6,
+   "duration": 25,
+   "priority": 1000
+  },
+  {
+   "id": "job-012",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 16.6,
+   "duration": 38,
+   "priority": 1000
+  },
+  {
+   "id": "job-013",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 18.2,
+   "duration": 43,
+   "priority": 1000
+  },
+  {
+   "id": "job-014",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 18.3,
+   "duration": 46,
+   "priority": 1000
+  },
+  {
+   "id": "job-015",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 18.6,
+   "duration": 40,
+   "priority": 1000
+  },
+  {
+   "id": "job-016",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 24.8,
+   "duration": 39,
+   "priority": 1000
+  },
+  {
+   "id": "job-017",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 25.9,
+   "duration": 25,
+   "priority": 1000
+  },
+  {
+   "id": "job-018",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 28.7,
+   "duration": 22,
+   "priority": 1000
+  },
+  {
+   "id": "job-019",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 34.3,
+   "duration": 48,
+   "priority": 1000
+  },
+  {
+   "id": "job-020",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 35.3,
+   "duration": 40,
+   "priority": 1000
+  },
+  {
+   "id": "job-021",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 38.1,
+   "duration": 34,
+   "priority": 1000
+  },
+  {
+   "id": "job-022",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 38.5,
+   "duration": 29,
+   "priority": 0
+  },
+  {
+   "id": "job-023",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 38.9,
+   "duration": 42,
+   "priority": 1000
+  },
+  {
+   "id": "job-024",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 40.3,
+   "duration": 36,
+   "priority": 1000
+  },
+  {
+   "id": "job-025",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 42.1,
+   "duration": 31,
+   "priority": 0
+  },
+  {
+   "id": "job-026",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 44.9,
+   "duration": 28,
+   "priority": 0
+  },
+  {
+   "id": "job-027",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 48.0,
+   "duration": 26,
+   "priority": 1000
+  },
+  {
+   "id": "job-028",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 48.0,
+   "duration": 44,
+   "priority": 1000
+  },
+  {
+   "id": "job-029",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 49.0,
+   "duration": 32,
+   "priority": 0
+  },
+  {
+   "id": "job-030",
+   "tenant": "tenant-a",
+   "gpus": 2,
+   "arrival": 49.2,
+   "duration": 35,
+   "priority": 0
+  },
+  {
+   "id": "job-031",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 49.7,
+   "duration": 45,
+   "priority": 1000
+  },
+  {
+   "id": "job-032",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 50.4,
+   "duration": 42,
+   "priority": 1000
+  },
+  {
+   "id": "job-033",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 50.4,
+   "duration": 20,
+   "priority": 1000
+  },
+  {
+   "id": "job-034",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 50.9,
+   "duration": 36,
+   "priority": 1000
+  },
+  {
+   "id": "job-035",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 51.7,
+   "duration": 23,
+   "priority": 1000
+  },
+  {
+   "id": "job-036",
+   "tenant": "tenant-c",
+   "gpus": 1,
+   "arrival": 56.1,
+   "duration": 29,
+   "priority": 1000
+  },
+  {
+   "id": "job-037",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 57.7,
+   "duration": 47,
+   "priority": 1000
+  },
+  {
+   "id": "job-038",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 59.2,
+   "duration": 43,
+   "priority": 0
+  },
+  {
+   "id": "job-039",
+   "tenant": "tenant-c",
+   "gpus": 2,
+   "arrival": 59.8,
+   "duration": 36,
+   "priority": 1000
+  },
+  {
+   "id": "job-040",
+   "tenant": "tenant-a",
+   "gpus": 2,
+   "arrival": 68.8,
+   "duration": 50,
+   "priority": 0
+  },
+  {
+   "id": "job-041",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 73.7,
+   "duration": 26,
+   "priority": 0
+  },
+  {
+   "id": "job-042",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 96.6,
+   "duration": 21,
+   "priority": 0
+  },
+  {
+   "id": "job-043",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 107.8,
+   "duration": 29,
+   "priority": 0
+  },
+  {
+   "id": "job-044",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 124.8,
+   "duration": 34,
+   "priority": 0
+  },
+  {
+   "id": "job-045",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 131.2,
+   "duration": 45,
+   "priority": 0
+  },
+  {
+   "id": "job-046",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 143.9,
+   "duration": 26,
+   "priority": 0
+  },
+  {
+   "id": "job-047",
+   "tenant": "tenant-a",
+   "gpus": 2,
+   "arrival": 147.1,
+   "duration": 21,
+   "priority": 0
+  },
+  {
+   "id": "job-048",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 167.2,
+   "duration": 28,
+   "priority": 0
+  },
+  {
+   "id": "job-049",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 189.1,
+   "duration": 32,
+   "priority": 0
+  },
+  {
+   "id": "job-050",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 219.4,
+   "duration": 48,
+   "priority": 0
+  },
+  {
+   "id": "job-051",
+   "tenant": "tenant-a",
+   "gpus": 2,
+   "arrival": 222.9,
+   "duration": 50,
+   "priority": 0
+  },
+  {
+   "id": "job-052",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 226.1,
+   "duration": 28,
+   "priority": 0
+  },
+  {
+   "id": "job-053",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 236.5,
+   "duration": 26,
+   "priority": 0
+  },
+  {
+   "id": "job-054",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 238.4,
+   "duration": 40,
+   "priority": 0
+  },
+  {
+   "id": "job-055",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 243.7,
+   "duration": 31,
+   "priority": 0
+  },
+  {
+   "id": "job-056",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 261.2,
+   "duration": 27,
+   "priority": 0
+  },
+  {
+   "id": "job-057",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 295.7,
+   "duration": 38,
+   "priority": 0
+  },
+  {
+   "id": "job-058",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 299.4,
+   "duration": 31,
+   "priority": 0
+  },
+  {
+   "id": "job-059",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 309.9,
+   "duration": 24,
+   "priority": 0
+  },
+  {
+   "id": "job-060",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 311.4,
+   "duration": 25,
+   "priority": 0
+  },
+  {
+   "id": "job-061",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 320.3,
+   "duration": 48,
+   "priority": 0
+  },
+  {
+   "id": "job-062",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 336.3,
+   "duration": 26,
+   "priority": 0
+  },
+  {
+   "id": "job-063",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 336.9,
+   "duration": 47,
+   "priority": 0
+  },
+  {
+   "id": "job-064",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 338.7,
+   "duration": 45,
+   "priority": 0
+  },
+  {
+   "id": "job-065",
+   "tenant": "tenant-a",
+   "gpus": 2,
+   "arrival": 349.6,
+   "duration": 22,
+   "priority": 0
+  },
+  {
+   "id": "job-066",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 352.4,
+   "duration": 28,
+   "priority": 0
+  },
+  {
+   "id": "job-067",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 375.4,
+   "duration": 50,
+   "priority": 0
+  },
+  {
+   "id": "job-068",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 401.7,
+   "duration": 43,
+   "priority": 0
+  },
+  {
+   "id": "job-069",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 413.0,
+   "duration": 36,
+   "priority": 0
+  },
+  {
+   "id": "job-070",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 420.6,
+   "duration": 35,
+   "priority": 0
+  },
+  {
+   "id": "job-071",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 422.4,
+   "duration": 29,
+   "priority": 0
+  },
+  {
+   "id": "job-072",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 433.5,
+   "duration": 28,
+   "priority": 0
+  },
+  {
+   "id": "job-073",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 448.8,
+   "duration": 30,
+   "priority": 0
+  },
+  {
+   "id": "job-074",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 452.9,
+   "duration": 49,
+   "priority": 0
+  },
+  {
+   "id": "job-075",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 453.3,
+   "duration": 30,
+   "priority": 0
+  },
+  {
+   "id": "job-076",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 460.8,
+   "duration": 23,
+   "priority": 0
+  },
+  {
+   "id": "job-077",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 467.1,
+   "duration": 38,
+   "priority": 0
+  },
+  {
+   "id": "job-078",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 479.5,
+   "duration": 22,
+   "priority": 0
+  },
+  {
+   "id": "job-079",
+   "tenant": "tenant-b",
+   "gpus": 1,
+   "arrival": 482.0,
+   "duration": 41,
+   "priority": 0
+  },
+  {
+   "id": "job-080",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 484.0,
+   "duration": 44,
+   "priority": 0
+  },
+  {
+   "id": "job-081",
+   "tenant": "tenant-a",
+   "gpus": 1,
+   "arrival": 498.7,
+   "duration": 38,
+   "priority": 0
+  }
+ ]
+}

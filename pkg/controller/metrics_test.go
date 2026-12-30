@@ -28,8 +28,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -71,7 +71,7 @@ func TestMetricsFamiliesExported(t *testing.T) {
 	objects := []runtime.Object{
 		q, borrower,
 		gpuPod("a-run", "tenant-a", 3, v1.PodRunning, now),
-		gpuPod("a-pending", "tenant-a", 2, v1.PodPending, now),
+		gpuPod("a-pending", "tenant-a", 1, v1.PodPending, now),
 		gpuPod("b-old", "tenant-b", 2, v1.PodRunning, now.Add(-time.Minute)),
 		gpuPod("b-new", "tenant-b", 2, v1.PodRunning, now),
 	}

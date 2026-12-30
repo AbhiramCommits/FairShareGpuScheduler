@@ -20,6 +20,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,7 +37,12 @@ type Benchmark struct {
 }
 
 func main() {
-	tracePath := "testdata/trace.json"
+	var tracePath, jsonOut string
+	var guaranteeReclaim bool
+	flag.StringVar(&tracePath, "trace", "testdata/trace.json", "Trace to replay.")
+	flag.StringVar(&jsonOut, "json", "", "Write only the JSON result to this path, instead of the report files in results/.")
+	flag.BoolVar(&guaranteeReclaim, "guarantee-reclaim", false, "Reclaim the way the cluster controller does: at once, but only for jobs inside their tenant's guarantee.")
+	flag.Parse()
 	raw, err := os.ReadFile(tracePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read trace: %v\n", err)
@@ -51,7 +57,7 @@ func main() {
 	modes := []sim.Mode{sim.ModeFIFO, sim.ModeDefaultBinpack, sim.ModeFairShare}
 	results := make([]sim.Result, 0, len(modes))
 	for _, m := range modes {
-		res := sim.Simulate(trace, sim.Options{Mode: m, StarvationThreshold: 1800})
+		res := sim.Simulate(trace, sim.Options{Mode: m, StarvationThreshold: 1800, GuaranteeReclaim: guaranteeReclaim})
 		results = append(results, res)
 	}
 
@@ -60,6 +66,14 @@ func main() {
 		TraceFile:   tracePath,
 		Seed:        trace.Seed,
 		Results:     results,
+	}
+
+	if jsonOut != "" {
+		b, err := json.MarshalIndent(bench, "", "  ")
+		must(err)
+		must(os.WriteFile(jsonOut, append(b, '\n'), 0o644))
+		fmt.Print(renderSummary(bench))
+		return
 	}
 
 	if err := os.MkdirAll("results", 0o755); err != nil {

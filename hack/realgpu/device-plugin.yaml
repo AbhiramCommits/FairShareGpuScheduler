@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: nvidia-device-plugin, namespace: kube-system}
+spec:
+  selector: {matchLabels: {name: nvidia-device-plugin}}
+  template:
+    metadata: {labels: {name: nvidia-device-plugin}}
+    spec:
+      priorityClassName: system-node-critical
+      containers:
+      - name: plugin
+        image: nvcr.io/nvidia/k8s-device-plugin:v0.17.4
+        env:
+        - {name: CONFIG_FILE, value: /config/config.yaml}
+        - {name: NVIDIA_VISIBLE_DEVICES, value: all}
+        - {name: NVIDIA_DRIVER_CAPABILITIES, value: utility}
+        # With health checks on, the node admitted one GPU pod about every 10 s on a
+        # 4-GPU host. Off, four pods started in 1.3 s each. A failing GPU is then
+        # not taken out of service, so don't copy this to a production cluster.
+        - {name: DP_DISABLE_HEALTHCHECKS, value: all}
+        # Privileged so that a "systemctl daemon-reload" on the host (Ubuntu's snap
+        # updates run one) does not take the GPU devices away from this container.
+        # Without it every later pod failed with "nvml.Init: Unknown Error".
+        securityContext: {privileged: true}
+        volumeMounts:
+        - {name: plugins, mountPath: /var/lib/kubelet/device-plugins}
+        - {name: config, mountPath: /config}
+      volumes:
+      - {name: plugins, hostPath: {path: /var/lib/kubelet/device-plugins}}
+      - {name: config, configMap: {name: nvidia-plugin}}

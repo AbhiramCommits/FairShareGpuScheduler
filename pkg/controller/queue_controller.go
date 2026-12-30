@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -44,6 +45,26 @@ type QueueReconciler struct {
 	GpuHourlyRate   float64
 	ReclaimGrace    time.Duration
 	ReconcilePeriod time.Duration
+
+	accrualMu   sync.Mutex
+	lastAccrual map[string]time.Time
+}
+
+// hoursSinceLastAccrual returns the hours since a queue's usage was last
+// charged. Status updates trigger extra reconciles, so charging a full period
+// each time would overcount.
+func (r *QueueReconciler) hoursSinceLastAccrual(queue string, now time.Time) float64 {
+	r.accrualMu.Lock()
+	defer r.accrualMu.Unlock()
+	if r.lastAccrual == nil {
+		r.lastAccrual = map[string]time.Time{}
+	}
+	last, seen := r.lastAccrual[queue]
+	r.lastAccrual[queue] = now
+	if !seen {
+		return 0
+	}
+	return now.Sub(last).Hours()
 }
 
 // queuePod is a pod accounted to a queue for reclaim decisions.
@@ -84,25 +105,19 @@ func (r *QueueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	allocatedGPUs := 0.0
 	pendingCount := int32(0)
-	pendingGPUs := 0.0
+	var pending []queuePod
 
-	for _, pod := range podList.Items {
-		qName := pod.Labels["fairshare.io/queue"]
-		if qName != queue.Name {
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		if pod.Labels["fairshare.io/queue"] != queue.Name {
 			continue
 		}
-		podGPUs := 0
-		for _, c := range pod.Spec.Containers {
-			if val, ok := c.Resources.Requests[v1.ResourceName("nvidia.com/gpu")]; ok {
-				podGPUs += int(val.Value())
-			}
-		}
-		switch pod.Status.Phase {
-		case v1.PodRunning:
-			allocatedGPUs += float64(podGPUs)
-		case v1.PodPending:
+		switch {
+		case holdsGPUs(pod):
+			allocatedGPUs += float64(podGPUs(pod))
+		case pod.Status.Phase == v1.PodPending && pod.DeletionTimestamp == nil:
 			pendingCount++
-			pendingGPUs += float64(podGPUs)
+			pending = append(pending, queuePod{Name: pod.Name, GPUs: podGPUs(pod), StartTime: pod.CreationTimestamp.Time})
 		}
 	}
 
@@ -119,10 +134,11 @@ func (r *QueueReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	queue.Status.PendingPods = pendingCount
 	queue.Status.ShareRatio = shareRatio(allocatedGPUs, guaranteedGPUs)
 
-	// Reclaim: if this queue has pending pods, evict newest borrowed pods from
-	// over-quota, reclaimable sibling queues until enough capacity is freed.
-	if pendingCount > 0 {
-		reclaimed, err := r.reclaimForQueue(ctx, log.FromContext(ctx), queue.Name, pendingGPUs)
+	// Reclaim: if this queue has pending pods that its own guarantee covers,
+	// evict the newest borrowed pods from over-quota, reclaimable siblings. A
+	// queue that would itself be borrowing waits instead.
+	if owed := owedGPUs(pending, allocatedGPUs, guaranteedGPUs); owed > 0 {
+		reclaimed, err := r.reclaimForQueue(ctx, log.FromContext(ctx), queue.Name, owed)
 		if err != nil {
 			logger.Error(err, "reclaim failed")
 		} else if reclaimed > 0 {
@@ -160,23 +176,40 @@ func (r *QueueReconciler) reclaimForQueue(ctx context.Context, logger interface 
 		return 0, err
 	}
 
+	var nodeList v1.NodeList
+	if err := r.List(ctx, &nodeList); err != nil {
+		return 0, err
+	}
+	// GPUs that are free, or that an earlier eviction is about to free, are
+	// used before anything else is evicted.
+	available := 0.0
+	for _, n := range nodeList.Items {
+		if val, ok := n.Status.Allocatable[v1.ResourceName("nvidia.com/gpu")]; ok {
+			available += float64(val.Value())
+		}
+	}
+
 	byQueue := map[string][]queuePod{}
-	for _, pod := range podList.Items {
-		q := pod.Labels["fairshare.io/queue"]
-		if q == "" || q == queueName || pod.Status.Phase != v1.PodRunning {
+	for i := range podList.Items {
+		pod := &podList.Items[i]
+		if !holdsGPUs(pod) || pod.DeletionTimestamp != nil {
 			continue
 		}
-		g := 0
-		for _, c := range pod.Spec.Containers {
-			if val, ok := c.Resources.Requests[v1.ResourceName("nvidia.com/gpu")]; ok {
-				g += int(val.Value())
-			}
+		g := podGPUs(pod)
+		available -= float64(g)
+		q := pod.Labels["fairshare.io/queue"]
+		if q == "" || q == queueName {
+			continue
 		}
-		var st time.Time
+		st := pod.CreationTimestamp.Time
 		if pod.Status.StartTime != nil {
 			st = pod.Status.StartTime.Time
 		}
 		byQueue[q] = append(byQueue[q], queuePod{Name: pod.Name, Namespace: pod.Namespace, Queue: q, GPUs: g, Running: true, StartTime: st})
+	}
+	needGPUs -= max(0, available)
+	if needGPUs <= 0 {
+		return 0, nil
 	}
 
 	reclaimed := 0
@@ -210,6 +243,42 @@ func (r *QueueReconciler) reclaimForQueue(ctx context.Context, logger interface 
 		}
 	}
 	return reclaimed, nil
+}
+
+// podGPUs sums the nvidia.com/gpu requests across a pod's containers.
+func podGPUs(pod *v1.Pod) int {
+	total := 0
+	for _, c := range pod.Spec.Containers {
+		if val, ok := c.Resources.Requests[v1.ResourceName("nvidia.com/gpu")]; ok {
+			total += int(val.Value())
+		}
+	}
+	return total
+}
+
+// holdsGPUs reports whether a pod occupies GPUs: it is placed on a node and has
+// not finished.
+func holdsGPUs(pod *v1.Pod) bool {
+	switch pod.Status.Phase {
+	case v1.PodSucceeded, v1.PodFailed:
+		return false
+	case v1.PodRunning:
+		return true
+	}
+	return pod.Spec.NodeName != ""
+}
+
+// owedGPUs returns how many GPUs the oldest pending pods need while staying
+// inside the queue's guarantee.
+func owedGPUs(pending []queuePod, allocated, guaranteed float64) float64 {
+	sort.SliceStable(pending, func(i, j int) bool { return pending[i].StartTime.Before(pending[j].StartTime) })
+	owed := 0.0
+	for _, p := range pending {
+		if g := float64(p.GPUs); allocated+owed+g <= guaranteed {
+			owed += g
+		}
+	}
+	return owed
 }
 
 // selectReclaimVictims returns newest-first pods from a borrower queue whose
@@ -286,11 +355,7 @@ func (r *QueueReconciler) publishMetrics(queue string, allocated, guaranteed, bo
 	finops.QueueGPUsLent.WithLabelValues(queue).Set(lent)
 	finops.QueuePendingPods.WithLabelValues(queue).Set(float64(pending))
 
-	period := r.ReconcilePeriod
-	if period <= 0 {
-		period = 10 * time.Second
-	}
-	elapsedHours := period.Hours()
+	elapsedHours := r.hoursSinceLastAccrual(queue, time.Now())
 	finops.QueueGpuHoursTotal.WithLabelValues(queue).Add(allocated * elapsedHours)
 	if lent > 0 {
 		finops.QueueGpuIdleHoursTotal.WithLabelValues(queue).Add(lent * elapsedHours)

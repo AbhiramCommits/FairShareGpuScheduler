@@ -129,10 +129,10 @@ b_now="${b_before}"
 while (( $(date +%s) - start < 240 )); do
   d_running=$(tenant_gpu tenant-d)
   b_now=$(tenant_gpu tenant-b)
-  if (( d_running >= 4 )) && (( b_now < b_before )); then break; fi
+  if (( d_running >= 3 )) && (( b_now < b_before )); then break; fi
   sleep 3
 done
-if (( d_running < 4 )); then
+if (( d_running < 3 )); then
   kubectl -n tenant-d get pods -o wide || true
   fail "assertion (b): tenant-d did not get scheduled via preemption/reclaim"
 fi

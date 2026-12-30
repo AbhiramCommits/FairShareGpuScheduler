@@ -40,7 +40,11 @@ func scheme() *runtime.Scheme {
 	return s
 }
 
-// StartRegistrySync periodically loads Queue, QueueBinding and Node state from
+// StartRegistrySync waits for the first successful load of the queues, then
+// keeps them fresh in the background. Starting to schedule before that would
+// refuse pods for quotas that simply have not been read yet.
+//
+// It loads Queue, QueueBinding and Node state from
 // the API server into the shared registry so the plugin enforces real quota.
 // It is a no-op if the config is nil.
 func StartRegistrySync(ctx context.Context, cfg *rest.Config, interval time.Duration) error {
@@ -62,18 +66,18 @@ func StartRegistrySync(ctx context.Context, cfg *rest.Config, interval time.Dura
 		c = nc
 		return c, nil
 	}
-	sync := func() {
+	sync := func() bool {
 		cl, err := ensure()
 		if err != nil {
 			klog.Warningf("fairshare: could not create sync client: %v", err)
-			return
+			return false
 		}
 		if err := syncOnce(ctx, cl); err != nil {
 			// Drop the client so the next tick rebuilds its RESTMapper; this
 			// recovers from a discovery/CRD race at startup.
 			klog.Warningf("fairshare: registry sync failed, will retry: %v", err)
 			c = nil
-			return
+			return false
 		}
 		tree := defaultRegistry.Tree()
 		n := 0
@@ -81,8 +85,15 @@ func StartRegistrySync(ctx context.Context, cfg *rest.Config, interval time.Dura
 			n = len(tree.Children)
 		}
 		klog.V(2).Infof("fairshare: registry synced (%d queues)", n)
+		return true
 	}
-	sync()
+	for !sync() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()

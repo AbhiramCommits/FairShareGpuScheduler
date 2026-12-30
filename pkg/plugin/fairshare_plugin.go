@@ -18,11 +18,11 @@ package plugin
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	framework "k8s.io/kubernetes/pkg/scheduler/framework"
 
 	"github.com/abhiramkasireddi/fairshare-gpu-scheduler/pkg/fairshare"
@@ -40,8 +40,10 @@ const GPUResourceName = "nvidia.com/gpu"
 type FairShareGPU struct {
 	handle   framework.Handle
 	registry *Registry
+	usage    *usageTracker // nil when no pod informer is available
 }
 
+var _ framework.QueueSortPlugin = &FairShareGPU{}
 var _ framework.PreFilterPlugin = &FairShareGPU{}
 var _ framework.FilterPlugin = &FairShareGPU{}
 var _ framework.ScorePlugin = &FairShareGPU{}
@@ -76,7 +78,74 @@ func New(_ context.Context, _ runtime.Object, handle framework.Handle) (framewor
 		}
 		_ = defaultRegistry.SetQueues([]fairshare.QueueSpec{root, def})
 	}
-	return &FairShareGPU{handle: handle, registry: defaultRegistry}, nil
+	pl := &FairShareGPU{handle: handle, registry: defaultRegistry}
+	if handle != nil {
+		if f := handle.SharedInformerFactory(); f != nil {
+			u, err := newUsageTracker(f.Core().V1().Pods().Informer(), pl.queueOf)
+			if err != nil {
+				return nil, err
+			}
+			pl.usage = u
+		}
+	}
+	return pl, nil
+}
+
+// queueOf returns the queue a pod is charged to.
+func (pl *FairShareGPU) queueOf(pod *v1.Pod) string {
+	if q := pl.registry.ResolveQueue(pod); q != "" {
+		return q
+	}
+	return "default-queue"
+}
+
+// refreshUsage charges every queue with the GPUs its live pods hold now.
+func (pl *FairShareGPU) refreshUsage() {
+	if pl.usage != nil {
+		pl.registry.SetUsage(pl.usage.now().queue)
+	}
+}
+
+// Less orders waiting pods by fair share: the queue with the lowest weighted
+// share goes first, then higher pod priority, then the older pod.
+func (pl *FairShareGPU) Less(a, b *framework.QueuedPodInfo) bool {
+	var held map[string]float64
+	if pl.usage != nil {
+		held = pl.usage.now().queue
+	}
+	return pl.goesFirst(a.Pod, b.Pod, held)
+}
+
+func (pl *FairShareGPU) goesFirst(a, b *v1.Pod, held map[string]float64) bool {
+	if qa, qb := pl.queueOf(a), pl.queueOf(b); qa != qb {
+		if sa, sb := pl.registry.Share(qa, held[qa]), pl.registry.Share(qb, held[qb]); sa != sb {
+			return sa < sb
+		}
+	}
+	if pa, pb := corev1helpers.PodPriority(a), corev1helpers.PodPriority(b); pa != pb {
+		return pa > pb
+	}
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	return a.Name < b.Name
+}
+
+// nextInLine returns the waiting pod that fair share places next on the GPUs
+// that are free now, or nil if none fits.
+func (pl *FairShareGPU) nextInLine(schedulerName string, u usage) *v1.Pod {
+	var best *v1.Pod
+	for _, p := range pl.usage.waiting(schedulerName) {
+		g := podGPURequest(p)
+		if ok, _ := pl.registry.Admit(pl.queueOf(p), g); !ok || !pl.registry.FitsSomeNode(g, u.node) {
+			pl.usage.notPlaceable(p)
+			continue
+		}
+		if best == nil || pl.goesFirst(p, best, u.queue) {
+			best = p
+		}
+	}
+	return best
 }
 
 // Registry exposes the plugin's shared state for external configuration and tests.
@@ -87,18 +156,19 @@ func (pl *FairShareGPU) Name() string { return Name }
 
 // PreFilter resolves the pod's queue via QueueBinding and enforces CanAdmit.
 func (pl *FairShareGPU) PreFilter(_ context.Context, _ *framework.CycleState, pod *v1.Pod) (*framework.PreFilterResult, *framework.Status) {
-	queueName := pl.registry.ResolveQueue(pod)
-	if queueName == "" {
-		queueName = "default-queue"
-	}
-	q := FindQueue(pl.registry.Tree(), queueName)
-	if q == nil {
-		return nil, framework.NewStatus(framework.Unschedulable, fmt.Sprintf("queue %q not found", queueName))
-	}
-	req := fairshare.ResourceVec{GPUResourceName: float64(podGPURequest(pod))}
-	ok, _, reason := fairshare.CanAdmit(q, req)
+	pl.refreshUsage()
+	ok, reason := pl.registry.Admit(pl.queueOf(pod), podGPURequest(pod))
 	if !ok {
 		return nil, framework.NewStatus(framework.Unschedulable, "queue admission denied: "+reason)
+	}
+	// The scheduler's retry queue releases pods in the order their retry is due,
+	// so check that no other queue's pod should take the free GPUs first.
+	if pl.usage != nil {
+		u := pl.usage.now()
+		next := pl.nextInLine(pod.Spec.SchedulerName, u)
+		if next != nil && pl.queueOf(next) != pl.queueOf(pod) && pl.goesFirst(next, pod, u.queue) && pl.usage.mayYieldTo(next, time.Now()) {
+			return nil, framework.NewStatus(framework.Unschedulable, "queue "+pl.queueOf(next)+" has a lower share and goes first")
+		}
 	}
 	return nil, nil
 }
@@ -143,51 +213,61 @@ func (pl *FairShareGPU) NormalizeScore(_ context.Context, _ *framework.CycleStat
 	return nil
 }
 
-// PostFilter performs preemption: it selects guarantee-safe victims from
-// over-quota, preemptible queues and emits a nomination for the preemption node.
+// PostFilter holds a node for a pod that is owed GPUs under its queue's
+// guarantee while the controller evicts borrowers from it. A pod that would
+// itself be borrowing never displaces anyone.
 func (pl *FairShareGPU) PostFilter(_ context.Context, _ *framework.CycleState, pod *v1.Pod, filtered framework.NodeToStatusMap) (*framework.PostFilterResult, *framework.Status) {
+	// Returned on failure to drop any nomination left from an earlier attempt.
+	clearNomination := framework.NewPostFilterResultWithNominatedNode("")
 	needed := podGPURequest(pod)
+	if !pl.registry.WithinGuarantee(pl.queueOf(pod), needed) {
+		return clearNomination, framework.NewStatus(framework.Unschedulable, "queue would be borrowing, so it cannot preempt")
+	}
 	candidates := pl.gatherCandidates(filtered)
 	victims, ok := SelectVictims(candidates, needed)
 	if !ok {
-		return nil, framework.NewStatus(framework.Unschedulable, "no guarantee-safe victim found")
+		return clearNomination, framework.NewStatus(framework.Unschedulable, "no guarantee-safe victim found")
 	}
 	node := victimNode(victims)
 	if node == "" {
-		return nil, framework.NewStatus(framework.Unschedulable, "no node fits after preemption")
+		return clearNomination, framework.NewStatus(framework.Unschedulable, "no node fits after preemption")
 	}
 	return framework.NewPostFilterResultWithNominatedNode(node), nil
 }
 
-// Reserve updates in-memory per-queue allocation under a lock.
-func (pl *FairShareGPU) Reserve(_ context.Context, _ *framework.CycleState, pod *v1.Pod, _ string) *framework.Status {
-	queueName := pl.registry.ResolveQueue(pod)
-	pl.registry.mu.Lock()
-	defer pl.registry.mu.Unlock()
-	q := FindQueue(pl.registry.tree, queueName)
-	if q == nil {
-		return nil
+// Reserve charges the pod's queue before the binding is visible in the API.
+func (pl *FairShareGPU) Reserve(_ context.Context, state *framework.CycleState, pod *v1.Pod, node string) *framework.Status {
+	pl.registry.charge(pl.queueOf(pod), podGPURequest(pod))
+	if pl.usage != nil {
+		pl.usage.assume(pod, node)
+		// GPUs may still be free: wake the next pod instead of leaving it to its
+		// retry timer.
+		if next := pl.nextInLine(pod.Spec.SchedulerName, pl.usage.now()); next != nil {
+			activate(state, next)
+		}
 	}
-	if q.Allocated == nil {
-		q.Allocated = fairshare.ResourceVec{}
-	}
-	q.Allocated[GPUResourceName] += float64(podGPURequest(pod))
 	return nil
+}
+
+// activate asks the scheduler to retry a waiting pod once this cycle is done.
+func activate(state *framework.CycleState, pod *v1.Pod) {
+	data, err := state.Read(framework.PodsToActivateKey)
+	if err != nil {
+		return
+	}
+	if s, ok := data.(*framework.PodsToActivate); ok {
+		s.Lock()
+		defer s.Unlock()
+		s.Map[pod.Namespace+"/"+pod.Name] = pod
+	}
 }
 
 // Unreserve rolls back a Reserve.
 func (pl *FairShareGPU) Unreserve(_ context.Context, _ *framework.CycleState, pod *v1.Pod, _ string) {
-	queueName := pl.registry.ResolveQueue(pod)
-	pl.registry.mu.Lock()
-	defer pl.registry.mu.Unlock()
-	q := FindQueue(pl.registry.tree, queueName)
-	if q == nil || q.Allocated == nil {
-		return
+	if pl.usage != nil {
+		pl.usage.forget(pod)
 	}
-	q.Allocated[GPUResourceName] -= float64(podGPURequest(pod))
-	if q.Allocated[GPUResourceName] < 0 {
-		q.Allocated[GPUResourceName] = 0
-	}
+	pl.registry.charge(pl.queueOf(pod), -podGPURequest(pod))
 }
 
 // gatherCandidates builds victim candidates from the nodes that failed filtering.
@@ -226,7 +306,7 @@ func (pl *FairShareGPU) gatherCandidates(filtered framework.NodeToStatusMap) []V
 }
 
 func (pl *FairShareGPU) candidateFor(p *v1.Pod, nodeName string, tree *fairshare.QueueNode) VictimCandidate {
-	qName := pl.registry.ResolveQueue(p)
+	qName := pl.queueOf(p)
 	q := FindQueue(tree, qName)
 	alloc, guar := 0.0, 0.0
 	preemptible := true
