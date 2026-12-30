@@ -5,7 +5,7 @@ import json
 import subprocess
 import time
 
-from cluster import Recorder, clear, job, submit
+from cluster import Recorder, clear, job, kubectl, submit
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--trace", required=True)
@@ -29,6 +29,14 @@ def quantile(values, q):  # same interpolation as pkg/sim
     return s[lo] if lo + 1 >= len(s) else s[lo] + (i - lo) * (s[lo + 1] - s[lo])
 
 
+def controller(replicas):
+    kubectl("-n", "kube-system", "scale", "deploy/fairshare-controller", f"--replicas={replicas}")
+    kubectl("-n", "kube-system", "rollout", "status", "deploy/fairshare-controller", "--timeout=60s")
+    time.sleep(3)
+
+
+# The controller would evict the default scheduler's pods too, so it is off then.
+controller(0 if default else 1)
 clear()
 rec = Recorder()
 time.sleep(1)
@@ -53,6 +61,8 @@ if smi:
     util = [[float(x) for x in line.split(",")] for line in smi.stdout.read().splitlines() if line.count(",") == 3]
 rec.stop()
 clear()
+if default:
+    controller(1)
 
 weights = {t["name"]: t["weight"] for t in trace["tenants"]}
 held = {t: 0.0 for t in weights}
