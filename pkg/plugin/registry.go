@@ -145,6 +145,18 @@ func (r *Registry) Allocated(queue string) float64 {
 	return 0
 }
 
+// FitsSomeNode reports whether a node has gpus GPUs free, given those held.
+func (r *Registry) FitsSomeNode(gpus int, held map[string]int) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for name, n := range r.nodeStates {
+		if n.TotalGPUs-held[name] >= gpus {
+			return true
+		}
+	}
+	return false
+}
+
 func forEachQueue(n *fairshare.QueueNode, fn func(*fairshare.QueueNode)) {
 	if n == nil {
 		return

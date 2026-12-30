@@ -102,30 +102,50 @@ func (pl *FairShareGPU) queueOf(pod *v1.Pod) string {
 // refreshUsage charges every queue with the GPUs its live pods hold now.
 func (pl *FairShareGPU) refreshUsage() {
 	if pl.usage != nil {
-		pl.registry.SetUsage(pl.usage.byQueue())
+		pl.registry.SetUsage(pl.usage.now().queue)
 	}
 }
 
 // Less orders waiting pods by fair share: the queue with the lowest weighted
-// share goes first, then higher pod priority, then the pod that waited longest.
+// share goes first, then higher pod priority, then the older pod.
 func (pl *FairShareGPU) Less(a, b *framework.QueuedPodInfo) bool {
-	qa, qb := pl.queueOf(a.Pod), pl.queueOf(b.Pod)
-	if qa != qb {
-		var ua, ub float64
-		if pl.usage != nil {
-			u := pl.usage.byQueue()
-			ua, ub = u[qa], u[qb]
-		} else {
-			ua, ub = pl.registry.Allocated(qa), pl.registry.Allocated(qb)
-		}
-		if sa, sb := pl.registry.Share(qa, ua), pl.registry.Share(qb, ub); sa != sb {
+	var held map[string]float64
+	if pl.usage != nil {
+		held = pl.usage.now().queue
+	}
+	return pl.goesFirst(a.Pod, b.Pod, held)
+}
+
+func (pl *FairShareGPU) goesFirst(a, b *v1.Pod, held map[string]float64) bool {
+	if qa, qb := pl.queueOf(a), pl.queueOf(b); qa != qb {
+		if sa, sb := pl.registry.Share(qa, held[qa]), pl.registry.Share(qb, held[qb]); sa != sb {
 			return sa < sb
 		}
 	}
-	if pa, pb := corev1helpers.PodPriority(a.Pod), corev1helpers.PodPriority(b.Pod); pa != pb {
+	if pa, pb := corev1helpers.PodPriority(a), corev1helpers.PodPriority(b); pa != pb {
 		return pa > pb
 	}
-	return a.Timestamp.Before(b.Timestamp)
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return a.CreationTimestamp.Before(&b.CreationTimestamp)
+	}
+	return a.Name < b.Name
+}
+
+// nextInLine returns the waiting pod that fair share places next on the GPUs
+// that are free now, or nil if none fits.
+func (pl *FairShareGPU) nextInLine(schedulerName string, u usage) *v1.Pod {
+	var best *v1.Pod
+	for _, p := range pl.usage.waiting(schedulerName) {
+		g := podGPURequest(p)
+		if ok, _ := pl.registry.Admit(pl.queueOf(p), g); !ok || !pl.registry.FitsSomeNode(g, u.node) {
+			pl.usage.notPlaceable(p)
+			continue
+		}
+		if best == nil || pl.goesFirst(p, best, u.queue) {
+			best = p
+		}
+	}
+	return best
 }
 
 // Registry exposes the plugin's shared state for external configuration and tests.
@@ -140,6 +160,15 @@ func (pl *FairShareGPU) PreFilter(_ context.Context, _ *framework.CycleState, po
 	ok, reason := pl.registry.Admit(pl.queueOf(pod), podGPURequest(pod))
 	if !ok {
 		return nil, framework.NewStatus(framework.Unschedulable, "queue admission denied: "+reason)
+	}
+	// The scheduler's retry queue releases pods in the order their retry is due,
+	// so check that no other queue's pod should take the free GPUs first.
+	if pl.usage != nil {
+		u := pl.usage.now()
+		next := pl.nextInLine(pod.Spec.SchedulerName, u)
+		if next != nil && pl.queueOf(next) != pl.queueOf(pod) && pl.goesFirst(next, pod, u.queue) && pl.usage.mayYieldTo(next, time.Now()) {
+			return nil, framework.NewStatus(framework.Unschedulable, "queue "+pl.queueOf(next)+" has a lower share and goes first")
+		}
 	}
 	return nil, nil
 }
@@ -207,12 +236,30 @@ func (pl *FairShareGPU) PostFilter(_ context.Context, _ *framework.CycleState, p
 }
 
 // Reserve charges the pod's queue before the binding is visible in the API.
-func (pl *FairShareGPU) Reserve(_ context.Context, _ *framework.CycleState, pod *v1.Pod, _ string) *framework.Status {
-	if pl.usage != nil {
-		pl.usage.assume(pod)
-	}
+func (pl *FairShareGPU) Reserve(_ context.Context, state *framework.CycleState, pod *v1.Pod, node string) *framework.Status {
 	pl.registry.charge(pl.queueOf(pod), podGPURequest(pod))
+	if pl.usage != nil {
+		pl.usage.assume(pod, node)
+		// GPUs may still be free: wake the next pod instead of leaving it to its
+		// retry timer.
+		if next := pl.nextInLine(pod.Spec.SchedulerName, pl.usage.now()); next != nil {
+			activate(state, next)
+		}
+	}
 	return nil
+}
+
+// activate asks the scheduler to retry a waiting pod once this cycle is done.
+func activate(state *framework.CycleState, pod *v1.Pod) {
+	data, err := state.Read(framework.PodsToActivateKey)
+	if err != nil {
+		return
+	}
+	if s, ok := data.(*framework.PodsToActivate); ok {
+		s.Lock()
+		defer s.Unlock()
+		s.Map[pod.Namespace+"/"+pod.Name] = pod
+	}
 }
 
 // Unreserve rolls back a Reserve.

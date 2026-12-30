@@ -105,10 +105,13 @@ class Recorder:
                 row["running"] = now
             if any(c["type"] == "DisruptionTarget" and c["status"] == "True" for c in status.get("conditions", [])):
                 row["evicted"] = True
+            if meta.get("deletionTimestamp"):
+                row["deleting"] = True
             if row["ended"] is None:
                 if status.get("phase") in ("Succeeded", "Failed"):
                     row["ended"] = now
-                    row["outcome"] = "evicted" if row.get("evicted") else status["phase"].lower()
+                    row["outcome"] = "evicted" if row.get("evicted") else (
+                        "deleted" if row.get("deleting") and status["phase"] == "Failed" else status["phase"].lower())
                 elif kind == "DELETED":
                     row["ended"] = now
                     row["outcome"] = "evicted" if row.get("evicted") else "deleted"
