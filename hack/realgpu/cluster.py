@@ -74,6 +74,15 @@ def clear(tenant=None):
     raise RuntimeError("pods did not go away")
 
 
+def failure(status):
+    """Why a pod failed: the node's own message, or the container's exit code."""
+    parts = [status.get("reason", ""), status.get("message", "")]
+    for c in status.get("containerStatuses", []):
+        t = c.get("state", {}).get("terminated", {})
+        parts += [t.get("reason", ""), f"exit {t.get('exitCode')}", t.get("message", "")]
+    return " | ".join(x for x in parts if x)[:400]
+
+
 class Recorder:
     """Watches the tenants' pods and keeps one row per pod on this host's clock."""
 
@@ -112,6 +121,8 @@ class Recorder:
                     row["ended"] = now
                     row["outcome"] = "evicted" if row.get("evicted") else (
                         "deleted" if row.get("deleting") and status["phase"] == "Failed" else status["phase"].lower())
+                    if row["outcome"] == "failed":
+                        row["reason"] = failure(status)
                 elif kind == "DELETED":
                     row["ended"] = now
                     row["outcome"] = "evicted" if row.get("evicted") else "deleted"
@@ -119,6 +130,9 @@ class Recorder:
     def rows(self):
         with self.lock:
             return [dict(r) for r in self.pods.values()]
+
+    def failed(self):
+        return [r for r in self.rows() if r["outcome"] == "failed"]
 
     def held(self, tenant):
         return sum(r["gpus"] for r in self.rows()

@@ -18,7 +18,10 @@ spec:
         # 4-GPU host. Off, four pods started in 1.3 s each. A failing GPU is then
         # not taken out of service, so don't copy this to a production cluster.
         - {name: DP_DISABLE_HEALTHCHECKS, value: all}
-        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+        # Privileged so that a "systemctl daemon-reload" on the host (Ubuntu's snap
+        # updates run one) does not take the GPU devices away from this container.
+        # Without it every later pod failed with "nvml.Init: Unknown Error".
+        securityContext: {privileged: true}
         volumeMounts:
         - {name: plugins, mountPath: /var/lib/kubelet/device-plugins}
         - {name: config, mountPath: /config}

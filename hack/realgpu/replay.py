@@ -46,13 +46,25 @@ if not args.fake:
                             "--format=csv,noheader,nounits", "-l", "1"], stdout=subprocess.PIPE, text=True)
 start = time.time()
 late = 0.0
+
+
+def pause(until):
+    """Sleeps, but gives up as soon as several jobs have failed."""
+    while (left := until - time.time()) > 0:
+        time.sleep(min(left, 5))
+        bad = rec.failed()
+        if len(bad) >= 3:
+            print(json.dumps(bad, indent=1))
+            raise SystemExit(f"{len(bad)} jobs failed after {time.time() - start:.0f} s, stopping")
+
+
 for j in sorted(trace["jobs"], key=lambda j: j["arrival"]):
-    time.sleep(max(0, start + j["arrival"] - time.time()))
+    pause(start + j["arrival"])
     submit([job(j["id"], j["tenant"], j["gpus"], j["duration"], args.fake,
                 "default-scheduler" if default else "fairshare-scheduler",
                 "replay-high" if default and j["priority"] else None)])
     late = max(late, time.time() - start - j["arrival"])
-time.sleep(max(0, start + horizon - time.time()))
+pause(start + horizon)
 end = start + horizon
 rows = [r for r in rec.rows() if r["created"] < end]
 util = []
